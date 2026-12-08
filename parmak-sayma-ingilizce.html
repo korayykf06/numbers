@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parmakla İngilizce Sayılar</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: #0f1220; color: #e8eaf6;
+    font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    display: flex; align-items: center; justify-content: center; padding: 14px;
+  }
+  .app { display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; align-items: flex-start; width: 100%; max-width: 980px; }
+  .card { background: #171b30; border: 2px solid #2d3356; border-radius: 12px; padding: 14px; }
+  .cam-card { width: 460px; max-width: 100%; }
+  .cam { position: relative; width: 100%; aspect-ratio: 4 / 3; background: #0b0d18; border-radius: 8px; overflow: hidden; }
+  .cam video, .cam canvas { position: absolute; inset: 0; width: 100%; height: 100%; transform: scaleX(-1); object-fit: cover; }
+  .main-card { width: 420px; max-width: 100%; text-align: center; }
+  h2 { margin: 0 0 4px; font-size: 20px; }
+  .sub { color: #8f97c9; font-size: 13px; margin-bottom: 12px; }
+  #bigNum { font-size: 120px; font-weight: 800; line-height: 1.05; color: #5b6cff; transition: color .2s, transform .2s; }
+  #bigNum.pop { transform: scale(1.12); }
+  #bigNum.ok { color: #4ade80; }
+  #bigNum.bad { color: #f87171; }
+  #word { font-size: 38px; font-weight: 700; min-height: 48px; letter-spacing: 1px; }
+  #tr { font-size: 16px; color: #a6add8; min-height: 22px; margin-bottom: 10px; }
+  #msg { min-height: 24px; font-size: 16px; font-weight: 600; color: #fbbf24; margin: 6px 0 10px; }
+  .row { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; margin-top: 8px; }
+  button {
+    background: #5b6cff; color: #fff; border: 0; border-radius: 8px; padding: 10px 16px;
+    font-size: 15px; font-weight: 600; cursor: pointer;
+  }
+  button:hover { background: #7482ff; }
+  button:disabled { background: #3a3f66; cursor: default; }
+  button.alt { background: #252a4a; }
+  button.alt:hover { background: #333a66; }
+  button.active { background: #22c55e; }
+  .nums { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 14px; }
+  .nums button { padding: 8px 0; background: #252a4a; font-size: 16px; }
+  .nums button:hover { background: #5b6cff; }
+  #score { font-weight: 700; color: #4ade80; }
+  .note { font-size: 12px; color: #8f97c9; margin-top: 10px; line-height: 1.5; }
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="card cam-card">
+    <h2>📷 Kamera</h2>
+    <div class="sub">Bir veya iki elini kameraya göster (0-10 arası)</div>
+    <div class="cam">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay" width="640" height="480"></canvas>
+    </div>
+    <div class="row">
+      <button id="camBtn">Kamerayı Aç</button>
+    </div>
+    <div class="note" id="camNote">Kamera izni isteyecek. Ses için sayfada bir kez butona basman yeterli.</div>
+  </div>
+
+  <div class="card main-card">
+    <h2>✋ Count with Your Fingers</h2>
+    <div class="sub" id="modeText">Serbest mod: parmaklarını göster, ben İngilizcesini söyleyeyim</div>
+    <div id="bigNum">?</div>
+    <div id="word">&nbsp;</div>
+    <div id="tr">&nbsp;</div>
+    <div id="msg">&nbsp;</div>
+    <div class="row">
+      <button id="speakBtn" class="alt">🔊 Tekrar dinle</button>
+      <button id="modeBtn">🎯 Test moduna geç</button>
+    </div>
+    <div class="row" id="scoreRow" style="display:none">Skor: <span id="score">0</span></div>
+
+    <div class="nums" id="nums"></div>
+    <div class="note">Kamera yoksa da sayılara tıklayıp İngilizce okunuşlarını dinleyebilirsin.</div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+<script>
+(() => {
+  const WORDS = ['zero','one','two','three','four','five','six','seven','eight','nine','ten'];
+  const TR    = ['sıfır','bir','iki','üç','dört','beş','altı','yedi','sekiz','dokuz','on'];
+  const $ = id => document.getElementById(id);
+
+  /* ---------- Seslendirme ---------- */
+  let enVoice = null;
+  function pickVoice() {
+    const voices = speechSynthesis.getVoices();
+    enVoice =
+      voices.find(v => v.lang === 'en-US' && /Google|Microsoft|Samantha|Aria|Jenny/i.test(v.name)) ||
+      voices.find(v => v.lang === 'en-US') ||
+      voices.find(v => v.lang && v.lang.startsWith('en')) || null;
+  }
+  if ('speechSynthesis' in window) {
+    pickVoice();
+    speechSynthesis.onvoiceschanged = pickVoice;
+  }
+  function speak(text, rate = 0.85) {
+    if (!('speechSynthesis' in window)) return;
+    speechSynthesis.cancel();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'en-US';
+    if (enVoice) u.voice = enVoice;
+    u.rate = rate;
+    u.pitch = 1.05;
+    speechSynthesis.speak(u);
+  }
+
+  /* ---------- Ekran ---------- */
+  const bigNum = $('bigNum');
+  function showNumber(n, cls) {
+    bigNum.textContent = n === null ? '?' : n;
+    bigNum.className = cls || '';
+    if (n !== null) { bigNum.classList.add('pop'); setTimeout(() => bigNum.classList.remove('pop'), 180); }
+    $('word').textContent = n === null ? '\u00A0' : WORDS[n];
+    $('tr').textContent = n === null ? '\u00A0' : '(' + TR[n] + ')';
+  }
+  function setMsg(t, color) { $('msg').textContent = t || '\u00A0'; $('msg').style.color = color || '#fbbf24'; }
+
+  // sayı butonları
+  const numsEl = $('nums');
+  for (let i = 0; i <= 10; i++) {
+    const b = document.createElement('button');
+    b.textContent = i;
+    b.onclick = () => { showNumber(i); speak(WORDS[i]); lastShown = i; };
+    numsEl.appendChild(b);
+  }
+  let lastShown = null;
+  $('speakBtn').onclick = () => {
+    if (mode === 'quiz' && target !== null) speak('Show me ' + WORDS[target]);
+    else if (lastShown !== null) speak(WORDS[lastShown]);
+  };
+
+  /* ---------- Oyun modları ---------- */
+  let mode = 'free', target = null, score = 0, locked = false;
+
+  function newTarget() {
+    let t;
+    do { t = Math.floor(Math.random() * 11); } while (t === target);
+    target = t;
+    showNumber(null);
+    $('word').textContent = WORDS[t];
+    $('tr').textContent = 'Bu kadar parmak göster!';
+    setMsg('Show me ' + WORDS[t] + '!', '#fbbf24');
+    speak('Show me ' + WORDS[t]);
+    locked = false;
+  }
+
+  $('modeBtn').onclick = () => {
+    if (mode === 'free') {
+      mode = 'quiz'; score = 0; $('score').textContent = 0;
+      $('modeBtn').textContent = '✋ Serbest moda dön';
+      $('modeText').textContent = 'Test modu: istenen sayıda parmak göster';
+      $('scoreRow').style.display = 'flex';
+      newTarget();
+    } else {
+      mode = 'free'; target = null; locked = false;
+      $('modeBtn').textContent = '🎯 Test moduna geç';
+      $('modeText').textContent = 'Serbest mod: parmaklarını göster, ben İngilizcesini söyleyeyim';
+      $('scoreRow').style.display = 'none';
+      showNumber(null); setMsg('');
+    }
+  };
+
+  function onConfirmed(n) {
+    if (mode === 'free') {
+      lastShown = n;
+      showNumber(n);
+      speak(WORDS[n]);
+      setMsg('');
+      return;
+    }
+    // test modu
+    if (locked) return;
+    if (n === target) {
+      locked = true;
+      score++; $('score').textContent = score;
+      showNumber(n, 'ok');
+      setMsg('Correct! 🎉', '#4ade80');
+      speak('Correct! ' + WORDS[n]);
+      setTimeout(newTarget, 2600);
+    } else {
+      showNumber(n, 'bad');
+      setMsg('Try again. Show me ' + WORDS[target], '#f87171');
+      speak('Try again');
+    }
+  }
+
+  /* ---------- Parmak sayma ---------- */
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+  const extended = (lm, tip, pip) => dist(lm[tip], lm[0]) > dist(lm[pip], lm[0]) * 1.05;
+
+  function countFingers(lm) {
+    let c = 0;
+    if (extended(lm, 8, 6)) c++;
+    if (extended(lm, 12, 10)) c++;
+    if (extended(lm, 16, 14)) c++;
+    if (extended(lm, 20, 18)) c++;
+    // başparmak: ucu, serçe parmağın tabanından (17) uzaksa açıktır
+    if (dist(lm[4], lm[17]) > dist(lm[3], lm[17]) * 1.12 && dist(lm[4], lm[5]) > dist(lm[3], lm[5]) * 1.0) c++;
+    return c;
+  }
+
+  const STABLE_FRAMES = 10;
+  let candidate = null, stable = 0, confirmed = null;
+
+  const overlay = $('overlay'), octx = overlay.getContext('2d');
+
+  function onResults(res) {
+    octx.clearRect(0, 0, overlay.width, overlay.height);
+    const hands = res.multiHandLandmarks || [];
+    hands.forEach(lm => {
+      drawConnectors(octx, lm, HAND_CONNECTIONS, { color: '#5b6cff', lineWidth: 3 });
+      drawLandmarks(octx, lm, { color: '#fff', lineWidth: 1, radius: 3 });
+    });
+
+    if (!hands.length) {
+      candidate = null; stable = 0; confirmed = null;
+      return;
+    }
+    let total = 0;
+    hands.forEach(lm => total += countFingers(lm));
+
+    if (total === candidate) stable++;
+    else { candidate = total; stable = 1; }
+
+    if (stable >= STABLE_FRAMES && candidate !== confirmed) {
+      confirmed = candidate;
+      onConfirmed(confirmed);
+    }
+  }
+
+  /* ---------- Kamera ---------- */
+  $('camBtn').onclick = async () => {
+    if (typeof Hands === 'undefined' || typeof Camera === 'undefined') {
+      $('camNote').textContent = 'MediaPipe yüklenemedi. İnternet bağlantını kontrol et.';
+      return;
+    }
+    $('camBtn').disabled = true;
+    $('camNote').textContent = 'Kamera başlatılıyor...';
+    speak('Hello! Show me your fingers.');   // sesi bu tıklamayla aç
+    try {
+      const hands = new Hands({ locateFile: f => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}` });
+      hands.setOptions({ maxNumHands: 2, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+      hands.onResults(onResults);
+      const cam = new Camera($('video'), {
+        onFrame: async () => { await hands.send({ image: $('video') }); },
+        width: 640, height: 480
+      });
+      await cam.start();
+      $('camBtn').textContent = 'Kamera açık';
+      $('camNote').textContent = 'Elini düz tut, parmakların net görünsün. Aynı sayıyı yaklaşık yarım saniye tut.';
+    } catch (e) {
+      console.error(e);
+      $('camNote').textContent = 'Kamera açılamadı. Tarayıcıda kamera iznini ver ve Chrome/Edge kullan.';
+      $('camBtn').disabled = false;
+    }
+  };
+})();
+</script>
+</body>
+</html>
